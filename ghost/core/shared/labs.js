@@ -32,10 +32,8 @@ const messages = {
 const GA_FEATURES = [
   'selfServeArchives',
   'admin7EditorImprovements',
-  'membersCustomFields',
-  'stripeCheckoutCollection',
-  'customFieldTypePhone',
   'inAppSupport',
+  'commentsAnalytics',
 ];
 
 // These features are considered publicly available and can be enabled/disabled by users
@@ -51,6 +49,7 @@ const PUBLIC_BETA_FEATURES = [
 const PRIVATE_FEATURES = [
   'automations',
   'automationsLeadMagnets',
+  'automationsSegments',
   'stripeAutomaticTax',
   'importMemberTier',
   'csvContentImporter',
@@ -67,7 +66,9 @@ const PRIVATE_FEATURES = [
   'editorPresencePolling',
   'editorPresence',
   'editorLease',
-  'commentsAnalytics',
+  'oauthBridge',
+  'memberSegments',
+  'settingsGroupedNav',
 ];
 
 module.exports.GA_KEYS = [...GA_FEATURES];
