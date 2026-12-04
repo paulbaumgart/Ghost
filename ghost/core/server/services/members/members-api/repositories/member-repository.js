@@ -16,7 +16,9 @@ const { NotFoundError } = require('@tryghost/errors');
 const validator = require('@tryghost/validator');
 const crypto = require('crypto');
 const { hasActiveOffer } = require('../utils/has-active-offer');
+const { isSameEmailAddress } = require('../utils/same-email-address');
 const { afterCommit } = require('../../../../lib/after-commit');
+const { builder: f } = require('../../../../lib/filters');
 const {
   LabelAddedToMembersEvent,
 } = require('../../../../../shared/events/label-added-to-members-event');
@@ -465,15 +467,29 @@ module.exports = class MemberRepository {
     return await this._Member.findOne(data, options);
   }
 
+  /**
+   * Finds the member stored under this email address. Unlike `get({email})`, a member stored
+   * under a spelling that only the database collation treats as equal (accents, `ß`) is not
+   * returned: only a case-insensitive match of the stored address counts.
+   *
+   * @param {string} email
+   * @param {object} [options]
+   */
+  async getByEmail(email, options) {
+    const member = await this._Member.findOne({ email }, options);
+    if (!member || !isSameEmailAddress(member.get('email'), email)) {
+      return null;
+    }
+    return member;
+  }
+
   async getByToken(token, options) {
     const data = await this.tokenService.decodeToken(token);
 
-    return this.get(
-      {
-        email: data.sub,
-      },
-      options,
-    );
+    // The token names the address it was issued for. If that member's address has since
+    // changed, another member stored under a spelling only the collation treats as equal
+    // is not that member.
+    return this.getByEmail(data.sub, options);
   }
 
   _generateTransientId() {
@@ -769,7 +785,11 @@ module.exports = class MemberRepository {
   async getSubscribeOnSignupNewsletters(browseOptions) {
     // By default subscribe to all active auto opt-in newsletters with members visibility
     //TODO: Will mostly need to be updated later for paid-only newsletters
-    browseOptions.filter = 'status:active+subscribe_on_signup:true+visibility:members';
+    browseOptions.filter = f.and(
+      f.eq('status', 'active'),
+      f.eq('subscribe_on_signup', true),
+      f.eq('visibility', 'members'),
+    );
     const newsletters = await this._newslettersService.getAll(browseOptions);
     return newsletters || [];
   }
@@ -930,6 +950,14 @@ module.exports = class MemberRepository {
           // CASE: We are changing products & there were no active stripe subscriptions - the member gets non-Stripe access
           memberStatusData.status = data.status || 'comped';
         }
+      } else if (
+        incomingProductIds.length === 0 &&
+        data.status === 'free' &&
+        initialMember.get('status') === 'gift'
+      ) {
+        // CASE: A gift is ending or being refunded, but its tier has already been removed, so there is no
+        // tier change to derive the status from. The gift was the member's only access - the member is "free"
+        memberStatusData.status = 'free';
       }
     }
 
@@ -1230,9 +1258,7 @@ module.exports = class MemberRepository {
     const filterOptions = _.pick(options, ['transacting', 'context']);
 
     if (all !== true) {
-      // mongoTransformer carries the caller's checks on the filter, such as the Admin API's
-      // rejection of restricted fields
-      Object.assign(filterOptions, _.pick(options, ['filter', 'search', 'mongoTransformer']));
+      Object.assign(filterOptions, _.pick(options, ['filter', 'search']));
     }
 
     const selected = await this._Member.resolveFilter(filterOptions);
@@ -1267,9 +1293,7 @@ module.exports = class MemberRepository {
     const filterOptions = _.pick(options, ['transacting', 'context']);
 
     if (all !== true) {
-      // mongoTransformer carries the caller's checks on the filter, such as the Admin API's
-      // rejection of restricted fields
-      Object.assign(filterOptions, _.pick(options, ['filter', 'search', 'mongoTransformer']));
+      Object.assign(filterOptions, _.pick(options, ['filter', 'search']));
     }
     const selected = await this._Member.resolveFilter(filterOptions);
     const memberRows = await selected.query().select('members.id').distinct();
@@ -1316,9 +1340,8 @@ module.exports = class MemberRepository {
     if (data.action === 'unsubscribe') {
       const hasNewsletterSelected = Object.hasOwn(data, 'newsletter') && data.newsletter !== null;
       if (hasNewsletterSelected) {
-        const membersArr = memberIds.map((i) => `'${i}'`).join(',');
         const subscriptions = await this._MemberNewsletter.resolveFilter({
-          filter: `newsletter_id:'${data.newsletter}'+member_id:[${membersArr}]`,
+          filter: f.and(f.eq('newsletter_id', data.newsletter), f.in('member_id', memberIds)),
           transacting,
         });
         const unsubscribeRows = await subscriptions.query();
@@ -2294,7 +2317,7 @@ module.exports = class MemberRepository {
 
       const subscriptionItem = subscription.items.data[0];
 
-      if (data.subscription.price !== subscription.price) {
+      if (data.subscription.price !== subscriptionItem.price.id) {
         updatedSubscription = await this._stripeAPIService.updateSubscriptionItemPrice(
           subscription.id,
           subscriptionItem.id,

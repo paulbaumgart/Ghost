@@ -3,6 +3,7 @@ const assert = require('node:assert/strict');
 const errors = require('@tryghost/errors');
 
 const RouterController = require('../../../../../../../core/server/services/members/members-api/controllers/router-controller');
+const { parseFilter } = require('../../../../../../../core/server/lib/filters');
 const { createTracer } = require('../../../../../../../core/server/lib/tracing/create-tracer');
 const { createMeter } = require('../../../../../../../core/server/lib/tracing/create-meter');
 const { stripeTracking } = require('../../../../../../../core/server/services/stripe/tracking');
@@ -773,7 +774,10 @@ describe('RouterController', function () {
           labsService,
           settingsCache,
           settingsHelpers,
-          memberRepository: { get: sinon.stub().resolves(null) },
+          memberRepository: {
+            get: sinon.stub().resolves(null),
+            getByEmail: sinon.stub().resolves(null),
+          },
           urlUtils: { getSiteUrl: sinon.stub().returns('https://example.com/') },
           memberAttributionService: { getAttribution: sinon.stub().resolves({}) },
           emailAddressService,
@@ -1008,7 +1012,7 @@ describe('RouterController', function () {
           tiersService: paidTierService(),
           tokenService: { decodeToken: sinon.stub().resolves({ sub: 'member@example.com' }) },
           memberRepository: {
-            get: sinon.stub().resolves({
+            getByEmail: sinon.stub().resolves({
               id: 'member_123',
               get: sinon.stub().returns('paid'),
               related: sinon.stub().returns({
@@ -1079,7 +1083,10 @@ describe('RouterController', function () {
           labsService,
           settingsCache,
           settingsHelpers,
-          memberRepository: { get: sinon.stub().resolves(null) },
+          memberRepository: {
+            get: sinon.stub().resolves(null),
+            getByEmail: sinon.stub().resolves(null),
+          },
           memberAttributionService: { getAttribution: sinon.stub().resolves({}) },
           urlUtils,
           giftService,
@@ -1272,7 +1279,7 @@ describe('RouterController', function () {
           getPublicKey: sinon.stub().returns('pk_test'),
         },
         tokenService: { decodeToken: sinon.stub().resolves({ sub: 'member@example.com' }) },
-        memberRepository: { get: sinon.stub().resolves(memberStub) },
+        memberRepository: { getByEmail: sinon.stub().resolves(memberStub) },
         urlUtils,
         checkouts: { read: async () => null },
       });
@@ -1359,7 +1366,7 @@ describe('RouterController', function () {
           getCustomerForMemberCheckoutSession: sinon.stub().resolves({ id: 'cus_test' }),
         },
         tokenService: { decodeToken: sinon.stub().resolves({ sub: 'member@example.com' }) },
-        memberRepository: { get: sinon.stub().resolves(memberStub) },
+        memberRepository: { getByEmail: sinon.stub().resolves(memberStub) },
         settingsCache: {
           get: sinon.stub().withArgs('stripe_billing_portal_configuration_id').returns(null),
         },
@@ -1470,7 +1477,7 @@ describe('RouterController', function () {
       return new RouterController({
         stripeAPIService: stripeService,
         tokenService: { decodeToken: sinon.stub().resolves({ sub: 'member@example.com' }) },
-        memberRepository: { get: sinon.stub().resolves({ related }) },
+        memberRepository: { getByEmail: sinon.stub().resolves({ related }) },
         settingsCache: { get: sinon.stub().returns(null) },
         checkouts: { read: async () => null },
         urlUtils,
@@ -1718,7 +1725,7 @@ describe('RouterController', function () {
 
         newslettersServiceStub.getAll
           .withArgs({
-            filter: `name:[${newsletterNamesFilter}]`,
+            filter: sinon.match.has('node', parseFilter(`name:[${newsletterNamesFilter}]`)),
             columns: ['id', 'name', 'status'],
           })
           .resolves(newsletters);
@@ -1751,7 +1758,7 @@ describe('RouterController', function () {
 
         newslettersServiceStub.getAll
           .withArgs({
-            filter: `name:['${INVALID_NEWSLETTER_NAME}']`,
+            filter: sinon.match.has('node', parseFilter(`name:['${INVALID_NEWSLETTER_NAME}']`)),
             columns: ['id', 'name', 'status'],
           })
           .resolves([]);
@@ -1793,7 +1800,7 @@ describe('RouterController', function () {
 
         newslettersServiceStub.getAll
           .withArgs({
-            filter: `name:[${newsletterNames}]`,
+            filter: sinon.match.has('node', parseFilter(`name:[${newsletterNames}]`)),
             columns: ['id', 'name', 'status'],
           })
           .resolves(newsletters);
@@ -1862,6 +1869,9 @@ describe('RouterController', function () {
         sendEmailWithMagicLinkStub = sinon.stub().resolves({});
         memberRepositoryStub = {
           get: sinon.stub().resolves({
+            id: 'member_1',
+          }),
+          getByEmail: sinon.stub().resolves({
             id: 'member_1',
           }),
         };
@@ -1967,6 +1977,37 @@ describe('RouterController', function () {
           sendEmailWithMagicLinkStub.firstCall.args[0].tokenData.giftToken,
           'gift-token-123',
         );
+      });
+    });
+
+    describe('sign-in for an address stored under another spelling', function () {
+      it('sends no link when only the database collation matches the address to a member', async function () {
+        const sendEmailWithMagicLinkStub = sinon.stub().resolves({});
+        const memberRepository = {
+          // The collation lookup finds the member stored as jamie@example.com...
+          get: sinon.stub().resolves({ id: 'member_1' }),
+          // ...but no member is stored under this address.
+          getByEmail: sinon.stub().resolves(null),
+        };
+        const controller = new RouterController({
+          allowSelfSignup: sinon.stub().returns(true),
+          memberAttributionService: { getAttribution: sinon.stub().resolves({}) },
+          sendEmailWithMagicLink: sendEmailWithMagicLinkStub,
+          settingsCache,
+          settingsHelpers,
+          emailAddressService,
+          memberRepository,
+        });
+        const res = { writeHead: sinon.stub(), end: sinon.stub() };
+
+        await controller.sendMagicLink(
+          { body: { email: 'jámie@example.com', emailType: 'signin' }, get: sinon.stub() },
+          res,
+        );
+
+        sinon.assert.calledOnceWithExactly(memberRepository.getByEmail, 'jámie@example.com');
+        sinon.assert.notCalled(sendEmailWithMagicLinkStub);
+        sinon.assert.calledWith(res.writeHead, 201);
       });
     });
 
@@ -2585,7 +2626,7 @@ describe('RouterController', function () {
       return new RouterController({
         offersAPI: mockOffersAPI,
         memberRepository: {
-          get: sinon
+          getByEmail: sinon
             .stub()
             .resolves(createMockMember(overrides.subscriptions || createMockSubscription())),
         },

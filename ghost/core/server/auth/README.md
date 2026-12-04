@@ -44,8 +44,11 @@ the `object_type:action` keys its roles grant and the keys its token or app
 scopes allow, and `authorize` checks one, then any row rule in
 `policy/rules/`, throwing when it is refused. `canThis` refuses a key the
 scopes lack, then passes the grant to the model `permissible` hooks as flags
-until each hook becomes a row rule. A principal of a kind the policy doesn't
-know is granted nothing and its scopes allow nothing.
+until each hook becomes a row rule. When either refuses an app for its
+scopes, the refusal is `403 APP_SCOPE_REQUIRED`, naming the scope the app
+lacks, or `403 APP_NOT_ALLOWED` for a key no scope names. Every other refusal
+is the generic one. A principal of a kind the policy doesn't know is granted
+nothing and its scopes allow nothing.
 
 Where one permission covers more than one capability, a finer scope splits
 the extra one out of it. `policy/scopes.ts` lists them: `post:read_stats` (how
@@ -70,6 +73,13 @@ type's finer scopes too. The batch count routes name posts, so they check
 `post:read` rather than `post:browse`. The site-wide stats are not a finer
 scope but a permission of their own, `stat:browse`, as they are about the site
 rather than its posts.
+
+An app can call only the Admin API routes in `APP_ROUTES`, in the app
+contracts, and only with the scope each route is listed under. `gateAppRequests`
+refuses every other route (`web/api/endpoints/admin/gate-app-requests.ts`). To
+let apps call a new route, add the route under the scope that its controller
+checks. A test fails if a listed route checks a different permission or finer
+scope. See [App tokens](better-auth/README.md#app-tokens) for the whole flow.
 
 The [previous inventory audit](https://github.com/TryGhost/Ghost/tree/2700a443fe1ff989630efbdb5e8355f066959bbf/ghost/core/server/services/legacy-service-inventory.yaml#L5789)
 records its contracts and open coverage gaps. Injecting models into

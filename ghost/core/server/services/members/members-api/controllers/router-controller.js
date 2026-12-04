@@ -16,6 +16,7 @@ const { isEmail } = require('@tryghost/validator');
 const { normalizeEmail } = require('../utils/normalize-email');
 const { hasActiveOffer } = require('../utils/has-active-offer');
 const { getInboxLinks } = require('../../../../lib/get-inbox-links');
+const { builder: f } = require('../../../../lib/filters');
 const { SIGNUP_CONTEXTS } = require('../../../../lib/member-signup-contexts');
 const {
   DonationCheckoutRequest,
@@ -232,7 +233,7 @@ module.exports = class RouterController {
       return res.end('Unauthorized');
     }
 
-    const member = email ? await this._memberRepository.get({ email }) : null;
+    const member = email ? await this._memberRepository.getByEmail(email) : null;
 
     if (!member) {
       res.writeHead(403);
@@ -338,7 +339,7 @@ module.exports = class RouterController {
       return res.end('Unauthorized');
     }
 
-    const member = email ? await this._memberRepository.get({ email }) : null;
+    const member = email ? await this._memberRepository.getByEmail(email) : null;
 
     if (!member) {
       res.writeHead(403);
@@ -545,8 +546,9 @@ module.exports = class RouterController {
         ? SIGNUP_CONTEXTS.ALREADY_AUTHENTICATED
         : SIGNUP_CONTEXTS.NEEDS_MAGIC_LINK_EMAIL;
 
-    if (!member && options.email) {
-      // Create a signup link if there is no member with this email address
+    if (!member && !options.isAuthenticated && options.email) {
+      // Create a signup link if there is no member with this email address. A signed-in buyer
+      // always has a member, so the email only stands for a new buyer when nobody signed in.
       options.successUrl = await this._magicLinkService.getMagicLink({
         tokenData: {
           email: options.email,
@@ -573,7 +575,9 @@ module.exports = class RouterController {
         if (!options.isAuthenticated && options.email) {
           try {
             await this._sendEmailWithMagicLink({
-              email: options.email,
+              // The member's stored address: the lookup by the typed address also matches
+              // spellings that differ in accents or `ß`, which are other mailboxes.
+              email: member.get('email'),
               requestedType: 'signin',
               referrer: options.referrer,
             });
@@ -744,18 +748,21 @@ module.exports = class RouterController {
               logging.error({ event: { name: 'stripe_checkout.session.identity_invalid' }, err });
               throw new UnauthorizedError({ err });
             }
+            // An identity token stays validly signed after its member changes email or is
+            // deleted, so it only authenticates a member it still names. Anything else is
+            // refused, as the member endpoints do, rather than treated as a new buyer.
             const email = claims && claims.sub;
             if (email) {
-              member = await this._memberRepository.get(
-                {
-                  email,
-                },
-                {
-                  withRelated: ['stripeCustomers', 'products'],
-                },
-              );
-              isAuthenticated = true;
+              member = await this._memberRepository.getByEmail(email, {
+                withRelated: ['stripeCustomers', 'products'],
+              });
             }
+            if (!member) {
+              throw new UnauthorizedError({
+                message: tpl(messages.signInRequired),
+              });
+            }
+            isAuthenticated = true;
           } else if (req.body.customerEmail) {
             member = await this._memberRepository.get(
               {
@@ -1123,7 +1130,7 @@ module.exports = class RouterController {
       includeOTC = true;
     }
 
-    const member = await this._memberRepository.get({ email: normalizedEmail });
+    const member = await this._memberRepository.getByEmail(normalizedEmail);
 
     if (!member) {
       // Return a fake otcRef when OTC was requested so the response
@@ -1167,17 +1174,8 @@ module.exports = class RouterController {
     }
 
     const requestedNewsletterNames = requestedNewsletters.map((newsletter) => newsletter.name);
-    // Each name is embedded in a single-quoted item of an NQL `name:[...]`
-    // array, so both quote characters are escaped (a name may contain either).
-    // NQL has no `\\` escape — a lone backslash is read literally — so we
-    // escape quotes only; doubling backslashes would corrupt names that
-    // legitimately contain one. This keeps any injected operators inside the
-    // quoted string, preventing filter breakout.
-    const requestedNewsletterNamesFilter = requestedNewsletterNames.map(
-      (newsletter) => `'${newsletter.replace(/("|')/g, '\\$1')}'`,
-    );
     const matchedNewsletters = await this._newslettersService.getAll({
-      filter: `name:[${requestedNewsletterNamesFilter}]`,
+      filter: f.in('name', requestedNewsletterNames),
       columns: ['id', 'name', 'status'],
     });
 
@@ -1252,17 +1250,14 @@ module.exports = class RouterController {
     }
 
     // Get member with subscriptions
-    const member = await this._memberRepository.get(
-      { email },
-      {
-        withRelated: [
-          'stripeSubscriptions',
-          'stripeSubscriptions.stripePrice',
-          'stripeSubscriptions.stripePrice.stripeProduct',
-          'stripeSubscriptions.stripePrice.stripeProduct.product',
-        ],
-      },
-    );
+    const member = await this._memberRepository.getByEmail(email, {
+      withRelated: [
+        'stripeSubscriptions',
+        'stripeSubscriptions.stripePrice',
+        'stripeSubscriptions.stripePrice.stripeProduct',
+        'stripeSubscriptions.stripePrice.stripeProduct.product',
+      ],
+    });
 
     if (!member) {
       res.writeHead(404);

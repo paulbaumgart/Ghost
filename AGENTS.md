@@ -1,6 +1,9 @@
 # AGENTS.md
 
-Agent-specific execution guidance for the Ghost monorepo. Human-readable setup,
+This codebase is yours: what it's for and how it's built are your call, and you'll
+keep building on it.
+
+Human-readable setup,
 workflow, architecture, and practice guidance lives in the
 [codebase documentation](docs/README.md) and nearby package READMEs.
 
@@ -8,11 +11,11 @@ Start with:
 
 - [Development setup](docs/contributing/development-setup.md)
 - [Contribution workflow](docs/contributing/workflow.md)
+- [Codebase direction](docs/codebase/direction.md)
+- [Monorepo structure](docs/codebase/monorepo-structure.md)
 - [Writing codebase documentation](docs/contributing/documentation.md)
 - [Testing](docs/contributing/testing.md)
 - [Shipping](docs/contributing/shipping.md)
-- [Codebase direction](docs/codebase/direction.md)
-- [Monorepo structure](docs/codebase/monorepo-structure.md)
 
 ## Required workflow
 
@@ -29,6 +32,9 @@ Start with:
   exits.
 - Use `pnpm check` as the default full validation command. Browser E2E tests
   run separately; follow the testing guide.
+- Run type checks and focused tests through Nx, such as
+  `pnpm nx run ghost:test:types`, so workspace packages' `build/` is current.
+  See [Run focused tests](docs/contributing/testing.md#run-focused-tests).
 - Read the nearest `AGENTS.md` and README before changing a package
   or subsystem. More specific guidance overrides this file.
 - When committing, load and follow `.agents/skills/commit/SKILL.md`.
@@ -62,6 +68,9 @@ service.
   [internationalization guide](docs/practices/internationalization.md). Run the
   extraction command after changing `t()` calls and never split one sentence
   across translation calls.
+- **Public site and themes:** never pass services or server state through
+  `app.set()` or `app.locals`; Express exposes both to theme templates. See
+  [Public site and themes](docs/codebase/runtime-architecture.md#public-site-and-themes).
 - **Public apps:** read the app's README and the
   [shipping guide](docs/contributing/shipping.md). Their release and CSS lanes
   differ from Admin.

@@ -2,8 +2,6 @@ const validator = require('@tryghost/validator');
 const ObjectId = require('bson-objectid').default;
 const ghostBookshelf = require('./base');
 const baseUtils = require('./base/utils');
-const { resolveFilterWithSteps } = require('./base/plugins/filtered-collection');
-const { callerTransformerStep } = require('../lib/filters');
 const { limitService } = require('../services/limits');
 const tpl = require('@tryghost/tpl');
 const errors = require('@tryghost/errors');
@@ -18,7 +16,19 @@ const {
 const urlUtils = require('../../shared/url-utils').default;
 const { ACTIVE_STAFF_STATUSES: activeStates } = require('../../shared/staff-status');
 const { ASSIGNABLE_ROLES, setIsRoles } = require('./role-utils');
+const { builder: f } = require('../lib/filters');
 const DEFAULT_ACCESSIBILITY_PREFERENCES = JSON.stringify({ nightShift: 'system' });
+
+const EMAIL_ALERT_NOTIFICATIONS = new Map([
+  ['free-signup', 'free_member_signup_notification'],
+  ['paid-started', 'paid_subscription_started_notification'],
+  ['paid-canceled', 'paid_subscription_canceled_notification'],
+  ['mention-received', 'mention_notifications'],
+  ['milestone-received', 'milestone_notifications'],
+  ['donation', 'donation_notifications'],
+  ['recommendation-received', 'recommendation_notifications'],
+  ['gift-subscriptions', 'gift_subscription_notifications'],
+]);
 
 /**
  * The hash goes to the credential row (written in onSaved) and
@@ -71,8 +81,6 @@ const messages = {
  * a suspension check: isInactive() checks only the literal `inactive` status.
  */
 const inactiveStates = ['inactive', 'locked'];
-
-const allStates = activeStates.concat(inactiveStates);
 
 const User = ghostBookshelf.Model.extend(
   {
@@ -412,42 +420,8 @@ const User = ghostBookshelf.Model.extend(
     hasLoggedIn: function hasLoggedIn() {
       return Boolean(this.get('last_seen'));
     },
-
-    enforcedFilters: function enforcedFilters(options) {
-      if (options.context && options.context.internal) {
-        return null;
-      }
-
-      return options.context && options.context.public
-        ? 'status:[' + allStates.join(',') + ']'
-        : null;
-    },
-
-    defaultFilters: function defaultFilters(options) {
-      if (options.context && options.context.internal) {
-        return null;
-      }
-
-      return options.context && options.context.public
-        ? null
-        : 'status:[' + allStates.join(',') + ']';
-    },
   },
   {
-    /**
-     * A users or authors filter is parsed once and rewritten by the caller's own rewrite, such as
-     * the Content API's check for the fields authors expose, then has the conditions of
-     * enforcedFilters() in place of its own on the same keys, and those of defaultFilters() on
-     * keys neither names.
-     */
-    resolveFilter(options) {
-      return resolveFilterWithSteps(
-        this,
-        [callerTransformerStep(options.mongoTransformer)],
-        options,
-      );
-    },
-
     orderDefaultOptions: function orderDefaultOptions() {
       return {
         last_seen: 'DESC',
@@ -573,24 +547,10 @@ const User = ghostBookshelf.Model.extend(
     getEmailAlertUsers(type, options) {
       options = options || {};
 
-      let filter = 'status:active';
-      if (type === 'free-signup') {
-        filter += '+free_member_signup_notification:true';
-      } else if (type === 'paid-started') {
-        filter += '+paid_subscription_started_notification:true';
-      } else if (type === 'paid-canceled') {
-        filter += '+paid_subscription_canceled_notification:true';
-      } else if (type === 'mention-received') {
-        filter += '+mention_notifications:true';
-      } else if (type === 'milestone-received') {
-        filter += '+milestone_notifications:true';
-      } else if (type === 'donation') {
-        filter += '+donation_notifications:true';
-      } else if (type === 'recommendation-received') {
-        filter += '+recommendation_notifications:true';
-      } else if (type === 'gift-subscriptions') {
-        filter += '+gift_subscription_notifications:true';
-      }
+      const notification = EMAIL_ALERT_NOTIFICATIONS.get(type);
+      const filter = notification
+        ? f.and(f.eq('status', 'active'), f.eq(notification, true))
+        : f.eq('status', 'active');
       const updatedOptions = Object.assign({}, options, { filter, withRelated: ['roles'] });
       return this.findAll(updatedOptions).then((users) => {
         return users.toJSON().filter((user) => {
