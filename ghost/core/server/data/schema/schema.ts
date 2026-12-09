@@ -1873,6 +1873,7 @@ const schema = {
     },
     amount: { type: 'integer', nullable: false },
     currency: { type: 'string', maxlength: 50, nullable: false },
+    stripe_checkout_session_id: { type: 'string', maxlength: 255, nullable: true, unique: true },
     // attribution values from ghost-history (member attribution tracking script)
     attribution_id: { type: 'string', maxlength: 24, nullable: true },
     attribution_type: {
@@ -2715,7 +2716,11 @@ const schema = {
       nullable: false,
       validations: { isEmail: true },
     },
-    '@@INDEXES@@': [['automation_id', 'created_at'], ['updated_at']],
+    '@@INDEXES@@': [
+      ['automation_id', 'created_at'],
+      ['automation_id', 'member_id'],
+      ['updated_at'],
+    ],
   },
   automation_run_steps: {
     id: { type: 'string', maxlength: 24, nullable: false, primary: true },
