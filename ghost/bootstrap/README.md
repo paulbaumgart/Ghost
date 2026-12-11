@@ -19,7 +19,7 @@ application. See [boot phases](../../docs/codebase/application-layers.md#boot-ph
 ## The composition object
 
 `composition` in [`index.ts`](index.ts) holds one named function per thing
-bootstrap builds, such as `provideLogger` and `provideAdapterManager`. Core
+bootstrap builds, such as `provideLogger`, `provideMetrics` and `provideAdapterManager`. Core
 declares its type, `BootComposition`, in
 [`core/boot-composition.ts`](../core/boot-composition.ts), and `composition`
 `satisfies` it. They are functions rather than built instances because each
@@ -33,20 +33,24 @@ an argument. It holds only what bootstrap built, one key per framework instance
 or shared module's public interface, and no services or domain APIs. See
 [what boot hands a root](../core/server/services/README.md#what-boot-hands-a-root).
 
-Adding something bootstrap builds means a function here, a member of
-`BootComposition`, and, when edges use it, a key of `SiteDependencies`. When code
-that cannot take arguments needs it too, boot also registers it in the bridge.
+A new function in `composition` needs a member of `BootComposition`. A new
+[shared module](../shared/README.md#add-a-shared-module) normally uses
+`startShared()` and adds a key to `SiteDependencies`, leaving `BootComposition` unchanged.
 
-## The composition bridge
+## The legacy registry
+
+See [Working in transitional code](../../docs/codebase/direction.md#working-in-transitional-code) for the naming and deletion convention.
 
 Code in Core that cannot take arguments yet, such as models, API validators
 and middleware, reads what boot registered through
-[`core/composition/`](../core/composition/index.ts). One module holds the
+[`core/legacy-registry/`](../core/legacy-registry/index.ts). One module holds the
 registered instances, and there is one accessor file per instance, such as
-`composition/adapter-manager.ts` exporting `getAdapterManager()`.
+`legacy-registry/adapter-manager.ts` exporting `getAdapterManager()`.
 
-- Registration uses one function per instance, such as
-  `registerAdapterManager()`, and only these call it:
+- Registration uses a function per instance, such as
+  `registerAdapterManager()`, except that `registerShared()` registers the
+  modules `startShared()` starts together, and `registerLimits()` registers
+  the limit service alone for `gx repl`. Only these call them:
   - `core/boot.js`, at the phase where the instance becomes valid;
   - the unit and DB test setup, `ghost/test/utils/vitest-setup.ts` and
     `vitest-setup-db.ts`, so tests that load Core files directly get it;
@@ -55,9 +59,11 @@ registered instances, and there is one accessor file per instance, such as
     fixtures, and some models capture adapters when they load.
 
   Boot registers every instance, Better Auth's only under
-  `auth:engine: better-auth`. The test setup registers the adapter manager,
-  the limit service and the mail module, not Better Auth. `gx repl` registers
-  the adapter manager and the limit service: no model reads the sender policy.
+  `auth:engine: better-auth`. The test setup registers the adapter manager
+  and, with `registerShared()`, the limit service and the mail module, not
+  Better Auth. `gx repl` registers the adapter manager and, with
+  `registerLimits()`, the limit service alone: no model reads the sender
+  policy.
   `MigratorConfig.mts` registers only the adapter manager: the limit service
   is read only when a model checks a limit, and nothing `knex-migrator` runs
   checks one. See the [limits README](../shared/limits/README.md#construction)
@@ -73,8 +79,8 @@ registered instances, and there is one accessor file per instance, such as
   bridge's do, so a source and a compiled copy in one thread agree. Bootstrap's
   providers keep theirs the same way. There is no reset: a test that needs a
   thread with nothing registered runs in its own process or worker.
-- The `composition-accessors` rule in `pnpm lint:boundaries` rejects any import
-  of `core/composition/` from Core other than `core/boot.js`, except the file and
+- Outside the registry itself, `legacy-registry-accessors` in `pnpm lint:boundaries`
+  rejects imports of `core/legacy-registry/` from Core other than `core/boot.js`, except the file and
   accessor pairs recorded in `.dependency-cruiser-known-violations.json`. A
   file that reads one instance and starts reading another is a new pair, and
   fails unless an entry is added. The check compares against the file, not the
@@ -85,11 +91,11 @@ registered instances, and there is one accessor file per instance, such as
   must reject that.
 
 Boot registers an instance at the phase where it becomes valid. The adapter
-manager is registered in step 0, right after the logger, because
+manager is registered in step 0, after the logger and metrics, because
 `core/app.js` loads every model before the database is ready and some Core code
 captures adapters when it loads. The limit service and the mail module are
-registered in the shared phase of `initCore`, before settings, once
-`startShared()` has started them.
+registered together with `registerShared()` in the shared phase of
+`initCore`, before settings, once `startShared()` has started them.
 
 ## Logging
 
@@ -108,6 +114,49 @@ the logger as the one that import returns, throws if a direct import built the
 thread's logger first, and returns the registered logger on repeat calls.
 Delete it when no code in `ghost/` loads `@tryghost/logging` directly.
 
+## Metrics
+
+[`metrics.ts`](metrics.ts) composes Ghost's metrics instance, which ships
+metrics and tracing spans. `provideMetrics()` builds it with Foundation's
+`createMetrics()` from [`loggingrc.js`](../loggingrc.js), as `provideLogger()`
+builds the logger; its `metrics` section holds the transports and the
+`siteId`, `domain` and `version` metadata. It builds the
+instance the first time it is called in a thread and returns the same one on
+every later call. `core/boot.js` calls it
+through `composition` straight after the logger, before `shared/flush.ts` and
+anything else loads `@tryghost/metrics`, and hands it to the services that
+take it as `site.metrics`, such as editor presence. Ghost's test setup files
+call it beside `provideLogger()`.
+
+[`legacy-metrics-bridge.ts`](legacy-metrics-bridge.ts) is the logging bridge's
+twin for code that still loads `@tryghost/metrics` directly, such as the
+tracer in `core/server/lib/tracing/`: it registers the instance as the one
+that import returns, throws if a direct import built the thread's instance
+first, and returns the registered instance on repeat calls. Delete it when no
+code in `ghost/` loads `@tryghost/metrics` directly.
+
+Ghost's job workers do not boot, so a worker that loads `@tryghost/metrics`
+builds its own instance, from the `loggingrc` in the process root: the
+nearest directory with a `package.json` at or above the working directory's
+`current` directory, or a link to one, when the working directory has one,
+and otherwise at or above the working directory. When Ghost
+starts from `ghost/` or from an install whose `current` link points at it,
+that is the same `loggingrc.js`.
+
+## Prometheus client
+
+[`prometheus.ts`](prometheus.ts) builds Ghost's Prometheus client from
+`@tryghost/prometheus-metrics` directly; Foundation has no factory for it.
+`providePrometheusClient()` reads `prometheus:enabled` on every call and
+returns `null` when it is not set. The first call with it set builds the
+client from `prometheus:pushgateway` and starts it, and every later call with
+it set returns the same client. The client lives on `globalThis` under a
+`Symbol.for` key, so a source and a compiled copy of the module return the same
+client and register its metrics once. `core/boot.js` calls it through
+`composition` in step 1, passes the client to email analytics through
+`initServices`, instruments Knex with it after `initCore` and stops it when the
+server shuts down. `site` has no key for it.
+
 ## Adapters
 
 [`adapters/`](adapters/index.ts) composes Ghost's adapter manager.
@@ -121,8 +170,8 @@ later call. It configures the manager from:
   up, in order: Ghost's `node_modules`, internal, installed, then content
   adapters.
 - [`config.ts`](adapters/config.ts): Ghost's configuration in the shape the
-  manager resolves lookups from, read on every lookup, including the legacy
-  `storage` and `scheduling` blocks, import-storage isolation and the
+  manager resolves lookups from, read on every lookup, including compatibility
+  with the top-level `storage` and `scheduling` blocks, import-storage isolation and the
   redirects and route-settings path defaults.
 
 The manager loads adapters with the `require` of `adapters/index.ts`, so a
@@ -130,7 +179,7 @@ bare adapter name resolves through the `ghost` package's own dependencies.
 The manager lives on `globalThis` under a `Symbol.for` key, so a source and a
 compiled copy of this module in one thread return the same one. `core/boot.js`
 calls `provideAdapterManager` through `composition` in step 0, registers the
-manager in the [bridge](#the-composition-bridge), hands it to services as
+manager in the [legacy registry](#the-legacy-registry), hands it to services as
 `site.adapterManager`, validates the configured adapters with `init()` in its
 core phase and starts scheduling with it. Core declares its type,
 `GhostAdapterManager`, over `GhostAdapterBaseClasses`, which
@@ -138,22 +187,23 @@ core phase and starts scheduling with it. Core declares its type,
 imports the same search paths and base classes to check adapters at build time
 without starting Ghost.
 
-Most Core code still looks adapters up through
-[`core/server/services/adapter-manager`](../core/server/services/adapter-manager/index.ts),
-which reads this manager from the bridge. It goes once those callers receive
-their adapters from boot (PLA-666). Do not add imports of it.
+`defineService` roots take the manager from `site`. Legacy roots and other Core
+code read it through the registry's
+[`getAdapterManager()`](../core/legacy-registry/adapter-manager.ts), each file
+recorded under `legacy-registry-accessors` until it stops importing the
+accessor because boot passes it the manager or its adapters (PLA-666).
 
 ## Shared modules
 
 [`shared.ts`](shared.ts) starts Ghost's shared modules, the `defineModule`
-modules under [`ghost/shared/`](../shared/):
-[limits](../shared/limits/README.md) and [mail](../shared/mail/README.md).
+modules under `ghost/shared/` that its [index](../shared/README.md) lists.
 `startShared()` starts each one with the config, database, logger and getters
-it needs and resolves with their public interfaces, `{ limits, mail }`, a
-`Pick` of `SiteDependencies`. `core/boot.js` calls
-it through `composition` in `initCore`, before settings, adds the result to
-`site` and registers each instance in the
-[bridge](#the-composition-bridge).
+it needs and resolves with their public interfaces, such as
+`{ limits, mail }`, a `Pick` of `SiteDependencies`. `core/boot.js` calls
+it through `composition` in `initCore`, before settings, copies the returned
+interfaces onto `site` and registers them all with one call to
+`registerShared(site)` in the [legacy registry](#the-legacy-registry). `startShared()` itself registers nothing,
+so a caller that only starts or reloads the modules publishes nothing.
 
 Each call stops and starts limits again, so it reads config again, as each
 boot did before, and every call returns the same instances. Mail reads config
@@ -161,16 +211,10 @@ and settings through its getters whenever it is used, so it starts once. The mod
 live on `globalThis` under a `Symbol.for` key, so a source and a compiled copy
 of `shared.ts` in one thread start the same ones.
 
-Only bootstrap and other shared modules import a shared module at runtime;
-other code imports its types, and receives its instance from boot. Everyone,
-bootstrap included, imports a module only through its `index.ts`. The
-`shared-modules-started-by-bootstrap` and `shared-modules-through-index` rules
-in `pnpm lint:boundaries` enforce this for the code that scan covers: `ghost/core`,
-`ghost/bootstrap`, `ghost/shared` and `ghost/bin`. Tooling such as `tools/gx`,
-`ghost/MigratorConfig.mts` and Ghost's tests are not scanned, so follow the
-rule there by hand; `pnpm gx repl` starts the modules through `startShared()`,
-as boot does. The one exception is a module's own unit tests, which may import
-its implementation directly, as `limits.test.ts` imports `load-host-limits.ts`.
+`pnpm gx repl` also starts the modules through `startShared()`. For import
+boundaries and their scan coverage, see the
+[layers guide](../../docs/codebase/application-layers.md#checked-rules-and-review-judgments);
+for callers, see [use a shared module](../shared/README.md#use-a-shared-module).
 
 ### Better Auth
 
@@ -181,8 +225,8 @@ dependencies from settings, config and the database and starts it with
 `startBetterAuth()`, a separate member of `composition` because it runs at a
 different phase: `core/boot.js` calls it in `initCore` after settings, which
 hold the session secret, and only under `auth:engine: better-auth`, then
-registers the instance in the bridge. Its readers call `getBetterAuth()` from
-`core/composition/better-auth.ts`, which throws under legacy, where nothing is
+registers the instance in the registry. Its readers call `getBetterAuth()` from
+`core/legacy-registry/better-auth.ts`, which throws under legacy, where nothing is
 registered.
 
 Every call in a thread returns the instance the first call built, kept on
@@ -197,10 +241,13 @@ Auth only in part, because they match `ghost/shared/`:
   so that file may call `defineModule`.
 - `shared-modules-started-by-bootstrap` also protects its `index.ts`: only
   bootstrap imports it at runtime, and other code imports its types.
-- `shared-modules-through-index` does not check it. Core still imports its
-  other files directly, such as `credential-password` and `app-tokens`.
-- `shared-modules-receive-dependencies` does not check it. Its files still
-  import Core code, such as `shared/staff-status` and `app-token-prefix`.
+- `shared-modules-through-index` does not check it. Core already reaches the
+  module's files only through type imports of its `index.ts`, as the rule
+  will require once they move. The Core files that stay beside them, listed
+  in its [README](../core/server/auth/better-auth/README.md), are not part of
+  the module.
+- `shared-modules-receive-dependencies` does not check it. The module's files
+  already import no Core code: bootstrap passes in the Core values they use.
 
 ## What belongs here
 
@@ -252,26 +299,26 @@ have no exceptions. These do, and each says when it goes:
   without starting Ghost. It is listed in `foundationComposition` in
   `.dependency-cruiser.cjs`. Remove it from that list if bootstrap comes to
   export the check, so the CLI imports only bootstrap.
-- **Core reads composed instances through the bridge.** Each Core file that
+- **Core reads composed instances through the registry.** Each Core file that
   reads an instance boot registered is recorded, with the accessor it imports,
   in `.dependency-cruiser-known-violations.json`. Remove a pair when its file
   receives the instance as an argument; see
-  [the composition bridge](#the-composition-bridge). Among them,
-  `core/server/services/adapter-manager` goes once its callers receive their
-  adapters from boot (PLA-666); see [Adapters](#adapters).
+  [the legacy registry](#the-legacy-registry). Among them, the adapter
+  manager's readers go once boot passes them the manager or their adapters (PLA-666);
+  see [Adapters](#adapters).
 - **Better Auth is a shared module that still lives in Core.** The
   shared-module rules name its `index.ts` explicitly and check it only in
   part. Those entries go when PLA-704 moves it to `ghost/shared/`; see
   [Better Auth](#better-auth).
 
-The [legacy logging bridge](#logging) is not an import exception, but it exists
-for the same reason and goes when no code in `ghost/` loads `@tryghost/logging`
-directly.
+The [legacy logging bridge](#logging) and the
+[legacy metrics bridge](#metrics) are not import exceptions, but they exist for
+the same reason and each goes when no code in `ghost/` loads
+`@tryghost/logging` or `@tryghost/metrics` respectively.
 
-Code the scan does not cover is not an exception either: Ghost's tests,
-`ghost/MigratorConfig.mts` and `tools/gx` call bootstrap's providers and
-register instances in the bridge, as [the composition bridge](#the-composition-bridge)
-describes. Follow the rules there by hand.
+The [default boundary scan](../../docs/codebase/application-layers.md#checked-rules-and-review-judgments)
+does not start from `ghost/test/`, `ghost/MigratorConfig.mts` or `tools/gx`.
+Review how these entry points [register instances](#the-legacy-registry) by hand.
 
 ## Verify
 

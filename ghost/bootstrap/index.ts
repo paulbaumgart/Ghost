@@ -2,6 +2,8 @@ import type { BootComposition } from '../core/boot-composition';
 import { provideAdapterManager } from './adapters';
 import { startBetterAuth } from './better-auth';
 import { provideLogger } from './logging';
+import { provideMetrics } from './metrics';
+import { providePrometheusClient } from './prometheus';
 import { startShared } from './shared';
 
 /** The parts of Ghost to start, as `core/boot.js` accepts them. */
@@ -18,7 +20,9 @@ export interface BootOptions {
  */
 export const composition = {
   provideLogger,
+  provideMetrics,
   provideAdapterManager,
+  providePrometheusClient,
   startShared,
   startBetterAuth,
 } satisfies BootComposition;
@@ -30,6 +34,8 @@ export const composition = {
  * has loaded, to build the site dependencies it hands its services.
  */
 export function boot(options?: BootOptions): Promise<unknown> {
+  // Transitional: exists until bootstrap runs the boot phases itself.
+  // Delete when bootstrap owns those phases; only this delegation goes, not boot().
   // Required on call, so importing bootstrap starts nothing.
   const bootGhost: (
     options: BootOptions & { composition: BootComposition },
