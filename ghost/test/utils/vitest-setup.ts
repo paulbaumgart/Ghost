@@ -2,7 +2,7 @@
 // bridges the snapshot hook contract from @tryghost/express-test onto
 // vitest's globals so it's exercised end-to-end.
 
-import chalk from 'chalk';
+import { styleText } from 'node:util';
 import { beforeAll, beforeEach, afterEach, afterAll } from 'vitest';
 import { isConsoleAllowed, resetConsoleAllowed } from './console-guard';
 
@@ -33,12 +33,14 @@ process.env.WEBHOOK_SECRET = process.env.WEBHOOK_SECRET || 'TEST_STRIPE_WEBHOOK_
 // snapshots — no per-worker session overrides needed.
 require('../../core/server/overrides');
 
-// Provide the logger and metrics through bootstrap, as boot does, before
-// anything loads @tryghost/logging or @tryghost/metrics: test files and helpers
-// still load them directly, and they must share boot's instances.
+// Provide config, then the logger and metrics, through bootstrap, as boot
+// does, before anything loads @tryghost/logging or @tryghost/metrics: test
+// files and helpers still load them directly, and they must share boot's
+// instances. Config is the instance a direct import returns.
 // provideLogger() and provideMetrics() throw if they got there first; each
 // later boot in this process gets the same instances back.
 const { composition } = require('../../bootstrap');
+composition.provideConfig();
 composition.provideLogger();
 composition.provideMetrics();
 
@@ -158,7 +160,8 @@ afterEach(async () => {
   const timeout = setTimeout(() => {
     // eslint-disable-next-line no-console
     console.error(
-      chalk.yellow(
+      styleText(
+        'yellow',
         '\n[SLOW TEST] It takes longer than 2s to wait for all events ' +
           'to settle in the afterEach hook\n',
       ),

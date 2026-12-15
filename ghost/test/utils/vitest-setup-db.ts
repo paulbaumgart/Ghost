@@ -19,7 +19,7 @@
 import { beforeAll, beforeEach, afterEach, afterAll } from 'vitest';
 
 const crypto = require('crypto');
-const chalk = require('chalk').default;
+const { styleText } = require('node:util');
 
 // Register tsx's CommonJS hook so test files (and the Ghost server code they
 // pull in) can require() .ts sources. Scoped here rather than a global
@@ -105,12 +105,14 @@ const sessionPort = parseInt(process.env.server__port, 10);
 // vars set above.
 require('../../core/server/overrides');
 
-// Provide the logger and metrics through bootstrap, as boot does, before
-// anything loads @tryghost/logging or @tryghost/metrics: test files and helpers
-// still load them directly, and they must share boot's instances.
+// Provide config, then the logger and metrics, through bootstrap, as boot
+// does, before anything loads @tryghost/logging or @tryghost/metrics: test
+// files and helpers still load them directly, and they must share boot's
+// instances. Config is the instance a direct import returns.
 // provideLogger() and provideMetrics() throw if they got there first; each
 // later boot in this process gets the same instances back.
 const { composition } = require('../../bootstrap');
+composition.provideConfig();
 composition.provideLogger();
 composition.provideMetrics();
 
@@ -228,7 +230,8 @@ afterEach(async () => {
   const timeout = setTimeout(() => {
     // eslint-disable-next-line no-console
     console.error(
-      chalk.yellow(
+      styleText(
+        'yellow',
         '\n[SLOW TEST] It takes longer than 2s to wait for all events ' +
           'to settle in the afterEach hook\n',
       ),
