@@ -21,10 +21,20 @@ jobs:
       - name: Setup pnpm
         uses: pnpm/action-setup@v3
 
+      - name: Read Node version from package.json
+        id: node-version
+        run: |
+          version="$(jq -r '.devEngines.runtime.version // empty' package.json)"
+          if [ -z "$version" ]; then
+            echo "::error::package.json has no devEngines.runtime.version"
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: 26.15.0
+          node-version: ${{ steps.node-version.outputs.version }}
           cache: 'pnpm'
 
       - name: Install dependencies
