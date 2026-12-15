@@ -51,6 +51,13 @@ ARG E2E_BASE=full
 # manifest or a patch changes.
 FROM node:$NODE_VERSION-trixie-slim AS deps
 
+# Some Node binaries used during the dependency build link libatomic, which the
+# slim base image omits. Without it the build can fail with
+# "node: error while loading shared libraries: libatomic.so.1".
+RUN apt-get update && \
+    apt-get install -y --no-install-recommends libatomic1 && \
+    rm -rf /var/lib/apt/lists/*
+
 WORKDIR /build
 
 RUN npm install -g corepack@0.36.0 && corepack enable
@@ -175,7 +182,7 @@ ENV NODE_ENV=production
 ENV NODE_OPTIONS=--disable-proto=delete
 
 RUN apt-get update && \
-    apt-get install -y --no-install-recommends libjemalloc2 fontconfig && \
+    apt-get install -y --no-install-recommends libjemalloc2 fontconfig libatomic1 && \
     rm -rf /var/lib/apt/lists/* && \
     groupmod -g 1001 node && \
     usermod -u 1001 node && \
