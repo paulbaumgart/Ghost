@@ -65,7 +65,7 @@ catalog:
   '@codemirror/lang-javascript': 6.2.5
   '@codemirror/lang-json': 6.0.2
   '@codemirror/lang-markdown': 6.5.3
-  '@codemirror/lang-yaml': 6.1.3
+  '@codemirror/lang-yaml': 6.1.4
   '@codemirror/language': 6.13.1
   '@codemirror/search': 6.7.3
   '@codemirror/state': 6.7.6
@@ -134,7 +134,7 @@ catalog:
   '@types/jsonwebtoken': 9.0.10
   '@types/node': 22.20.8
   '@types/picomatch': 4.0.3
-  '@types/react': 18.3.32
+  '@types/react': 18.3.33
   '@types/react-dom': 18.3.7
   '@types/sanitize-html': 2.16.2
   '@types/semver': 7.8.0
@@ -177,7 +177,7 @@ catalog:
   file-type: 21.3.4
   flexsearch: 0.7.43
   fs-extra: 11.4.1
-  glob: 15.0.3
+  glob: 15.0.5
   globals: 17.15.0
   got: 16.3.2
   highlight.js: 11.12.0
@@ -246,7 +246,7 @@ catalog:
   typescript-eslint: 8.75.0
   undici: 8.14.1
   validator: 13.15.35
-  vite: 8.4.2
+  vite: 8.4.3
   vite-plugin-svgr: 5.2.0
   vitest: 5.1.2
   vitest-browser-react: 2.3.0
@@ -257,7 +257,7 @@ catalog:
   '@dnd-kit/sortable': 10.0.0
   '@dnd-kit/utilities': 3.2.2
   '@floating-ui/react-dom': 2.1.9
-  '@hookform/resolvers': 7.0.16
+  '@hookform/resolvers': 7.0.19
   unidecode: 1.1.0
   mppx: 0.17.4
   '@x402/core': 2.29.0
@@ -291,7 +291,7 @@ catalogs:
   react17:
     react: 17.0.2
     react-dom: 17.0.2
-    '@types/react': 17.0.94
+    '@types/react': 17.0.95
     '@types/react-dom': 17.0.26
     '@testing-library/react': 12.1.5
   tailwind3:
